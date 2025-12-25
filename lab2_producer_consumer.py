@@ -1,84 +1,48 @@
-# 实验二：生产者消费者问题
-import threading
-import time
-import random
-from queue import Queue
+# 实验二：进程的同步与排斥（生产者-消费者）
+import threading, time, random
 
-class ProducerConsumerSystem:
-    def __init__(self, buffer_size=5):
-        self.buffer = Queue(maxsize=buffer_size)  # 自动同步的缓冲区
-        self.buffer_size = buffer_size
-        
-        # 统计
-        self.produced = 0
-        self.consumed = 0
-        self.lock = threading.Lock()
-    
-    def producer(self, producer_id):
-        """生产者"""
-        while True:
-            item = random.randint(1, 100)
-            
-            # 生产产品（显示当前缓冲区占用）
-            current_size = self.buffer.qsize()
-            print(f"➕ 生产者 {producer_id}: 生产产品 {item} " +
-                  f"(缓冲区: {current_size}/{self.buffer_size})", end="")
-            
-            self.buffer.put(item)  # 满了会阻塞
-            
-            with self.lock:
-                self.produced += 1
-                total = self.produced
-            
-            print(f" → 放入成功 [总产量: {total}]")
-            time.sleep(random.uniform(0.5, 1.5))
-    
-    def consumer(self, consumer_id):
-        """消费者"""
-        while True:
-            # 消费前显示缓冲区状态
-            current_size = self.buffer.qsize()
-            print(f"➖ 消费者 {consumer_id}: (缓冲区: {current_size}/{self.buffer_size})", end="")
-            
-            item = self.buffer.get()  # 空了会阻塞
-            
-            with self.lock:
-                self.consumed += 1
-                total = self.consumed
-            
-            print(f" 取出产品 {item} → 消费成功 [总消费: {total}]")
-            time.sleep(random.uniform(1, 2.5))
+K = 5
+buf = [None]*K
+in_, out = 0, 0
+mutex = threading.Semaphore(1)
+empty = threading.Semaphore(K)
+full = threading.Semaphore(0)
+stop = False
 
-def main():
-    # 创建系统（缓冲区大小K=5）
-    system = ProducerConsumerSystem(buffer_size=5)
-    
-    print("=" * 50)
-    print("操作系统实验二：生产者-消费者问题")
-    print("=" * 50)
-    print(f"缓冲区容量: {system.buffer_size} 个产品")
-    print("运行10秒自动停止...\n")
-    
-    # 创建2个生产者和2个消费者
-    threads = []
-    
-    for i in range(2):
-        t = threading.Thread(target=system.producer, args=(i+1,))
-        t.daemon = True
-        threads.append(t)
-        t.start()
-    
-    for i in range(2):
-        t = threading.Thread(target=system.consumer, args=(i+1,))
-        t.daemon = True
-        threads.append(t)
-        t.start()
-    
-    # 运行10秒
-    time.sleep(10)
-    print("\n" + "=" * 50)
-    print(f"演示结束！最终统计 - 生产: {system.produced}, 消费: {system.consumed}")
-    print("=" * 50)
+def producer(id_, name):
+    global in_, stop
+    for i in range(5):
+        item = random.randint(1,20)
+        empty.acquire()
+        mutex.acquire()
+        buf[in_] = item
+        print(f"{name}生产商品{item}")
+        print(f"{name}将第{in_+1}个物品放在了仓库{in_}")
+        in_ = (in_+1)%K
+        mutex.release()
+        full.release()
+        time.sleep(0.1)
+    print(f"{name}无物品可生产，退出")
 
-if __name__ == "__main__":
-    main()
+def consumer(id_, name):
+    global out, stop
+    cnt = 0
+    while cnt < 5:
+        if full.acquire(timeout=0.5):
+            mutex.acquire()
+            item = buf[out]
+            print(f"{name}从仓库{out}取走商品{item}")
+            out = (out+1)%K
+            mutex.release()
+            empty.release()
+            cnt += 1
+            time.sleep(0.1)
+        else:
+            break
+    print(f"{name}无物品可消费，退出")
+
+ths = []
+ths.append(threading.Thread(target=producer, args=(1,'生产者')))
+ths.append(threading.Thread(target=consumer, args=(1,'消费者')))
+for t in ths: t.start()
+for t in ths: t.join()
