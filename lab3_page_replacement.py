@@ -1,169 +1,88 @@
-# 实验三：页面置换算法
-import random
-from collections import OrderedDict, deque
+# 实验三：存储管理
+import threading, queue, random, time
 
-TOTAL_INSTRUCTIONS = 400
-TOTAL_PAGES = 40
-PAGE_SIZE = 10
+TASK_LEN = 400
+ALGORITHMS = ['OPT', 'FIFO', 'LFU']
+BUF_CAP = 5
+random.seed()
 
-def generate_instruction_sequence():
-    """生成随机指令序列"""
-    sequence = []
-    i = 0
-    
-    while i < TOTAL_INSTRUCTIONS:
-        # 随机指令
-        sequence.append(random.randint(0, TOTAL_INSTRUCTIONS - 1))
-        i += 1
-        
-        if i >= TOTAL_INSTRUCTIONS: break
-        
-        # 顺序执行
-        sequence.append((sequence[-1] + 1) % TOTAL_INSTRUCTIONS)
-        i += 1
-        
-        if i >= TOTAL_INSTRUCTIONS: break
-        
-        # 前地址指令
-        front = random.randint(0, sequence[-1])
-        sequence.append(front)
-        i += 1
-        
-        if i >= TOTAL_INSTRUCTIONS: break
-        
-        # 顺序执行
-        sequence.append((sequence[-1] + 1) % TOTAL_INSTRUCTIONS)
-        i += 1
-    
-    return sequence
+def make_task():
+    return [random.randint(0, 399) // 10 for _ in range(TASK_LEN)]
 
-def get_page_number(instruction):
-    """指令转页号"""
-    return instruction // PAGE_SIZE
-
-def lru_algorithm(memory_pages, instruction_sequence):
-    """LRU算法"""
-    memory = OrderedDict()
-    hit_count = 0
-    
-    print(f"\n{'='*60}")
-    print(f"LRU算法 (内存页框={memory_pages})")
-    print(f"{'='*60}")
-    
-    for i, instruction in enumerate(instruction_sequence):
-        page_num = get_page_number(instruction)
-        
-        if page_num in memory:
-            # 命中
-            memory.move_to_end(page_num)
-            hit_count += 1
-            if i < 15:  # 只显示前15条
-                print(f"指令{instruction:3d} (页{page_num:2d}): ✅ 命中")
+def opt(task, cap):
+    mem = set(); hit = 0
+    future = {p: [] for p in range(40)}
+    for idx, p in enumerate(task):
+        future[p].append(idx)
+    nxt = [0] * 40
+    for i, p in enumerate(task):
+        if nxt[p] + 1 < len(future[p]):
+            nxt[p] += 1
         else:
-            # 缺页
-            evicted = None
-            if len(memory) >= memory_pages:
-                evicted = next(iter(memory))
-                memory.pop(evicted)
-            
-            memory[page_num] = 1
-            
-            if i < 15:
-                if evicted is not None:
-                    print(f"指令{instruction:3d} (页{page_num:2d}): ❌ 缺页 → 淘汰{evicted:2d}, 调入{page_num:2d}")
-                else:
-                    print(f"指令{instruction:3d} (页{page_num:2d}): ❌ 缺页 → 调入{page_num:2d}")
-    
-    hit_rate = hit_count / len(instruction_sequence) * 100
-    print(f"\nLRU命中率: {hit_count}/{len(instruction_sequence)} = {hit_rate:.2f}%")
-    return hit_rate
+            nxt[p] = float('inf')
+        if p in mem:
+            hit += 1
+        else:
+            if len(mem) < cap:
+                mem.add(p)
+            else:
+                victim = max(mem, key=lambda x: nxt[x])
+                mem.remove(victim); mem.add(p)
+    return hit
 
-def improved_clock_algorithm(memory_pages, instruction_sequence):
-    """改进Clock算法"""
-    # [页号, 访问位, 修改位]
-    memory = [[-1, 0, 0] for _ in range(memory_pages)]
-    hand = 0
-    hit_count = 0
-    
-    print(f"\n{'='*60}")
-    print(f"改进Clock算法 (内存页框={memory_pages})")
-    print(f"{'='*60}")
-    
-    for i, instruction in enumerate(instruction_sequence):
-        page_num = get_page_number(instruction)
-        
-        # 查找是否命中
-        found = -1
-        for j in range(memory_pages):
-            if memory[j][0] == page_num:
-                found = j
-                hit_count += 1
-                memory[j][1] = 1
-                if i < 15:
-                    print(f"指令{instruction:3d} (页{page_num:2d}): ✅ 命中 (A=1)")
-                break
-        
-        if found == -1:
-            # 缺页
-            replaced = False
-            while not replaced:
-                if memory[hand][0] == -1:
-                    # 空页框
-                    memory[hand] = [page_num, 1, 0]
-                    if i < 15:
-                        print(f"指令{instruction:3d} (页{page_num:2d}): ❌ 缺页 → 调入空页框{hand}")
-                    hand = (hand + 1) % memory_pages
-                    replaced = True
-                elif memory[hand][1] == 0:
-                    # (0,0)或(0,1)：淘汰
-                    old_page = memory[hand][0]
-                    memory[hand] = [page_num, 1, 0]
-                    if i < 15:
-                        print(f"指令{instruction:3d} (页{page_num:2d}): ❌ 缺页 → 淘汰{old_page:2d}, 调入{page_num:2d} (页框{hand})")
-                    hand = (hand + 1) % memory_pages
-                    replaced = True
-                else:
-                    # (1,0)或(1,1)：访问位清零
-                    memory[hand][1] = 0
-                    if i < 15:
-                        print(f"扫描页框{hand}: 页{memory[hand][0]}访问位清零")
-                    hand = (hand + 1) % memory_pages
-    
-    hit_rate = hit_count / len(instruction_sequence) * 100
-    print(f"\nClock命中率: {hit_count}/{len(instruction_sequence)} = {hit_rate:.2f}%")
-    return hit_rate
+def fifo(task, cap):
+    from collections import deque
+    mem, q, hit = set(), deque(), 0
+    for p in task:
+        if p in mem:
+            hit += 1
+        else:
+            if len(mem) < cap:
+                mem.add(p); q.append(p)
+            else:
+                victim = q.popleft()
+                mem.remove(victim); mem.add(p); q.append(p)
+    return hit
 
-def main():
-    print("操作系统实验三：页面置换算法")
-    print(f"指令总数: {TOTAL_INSTRUCTIONS}, 页面大小: {PAGE_SIZE}条指令")
-    print("=" * 60)
-    
-    # 生成指令序列
-    instructions = generate_instruction_sequence()
-    
-    print("生成的指令序列（前20条）:")
-    print(" ".join([f"{x:3d}" for x in instructions[:20]]))
-    print("...\n")
-    
-    # 测试不同内存容量
-    results = []
-    for pages in range(4, 41, 4):
-        print(f"\n{'#'*60}")
-        print(f"# 内存容量: {pages} 页")
-        print(f"{'#'*60}")
-        
-        hit_lru = lru_algorithm(pages, instructions)
-        hit_clock = improved_clock_algorithm(pages, instructions)
-        results.append((pages, hit_lru, hit_clock))
-    
-    # 汇总表格
-    print("\n\n" + "="*60)
-    print("📊 命中率汇总表格")
-    print("="*60)
-    print(f"{'内存页数':<10} {'LRU算法':<15} {'Clock算法':<15}")
-    print("-" * 40)
-    for pages, hit_lru, hit_clock in results:
-        print(f"{pages:<10} {hit_lru:<15.2f} {hit_clock:<15.2f}")
+def lfu(task, cap):
+    from collections import defaultdict
+    mem, cnt, hit = set(), defaultdict(int), 0
+    for p in task:
+        cnt[p] += 1
+        if p in mem:
+            hit += 1
+        else:
+            if len(mem) < cap:
+                mem.add(p)
+            else:
+                victim = min(mem, key=lambda x: cnt[x])
+                mem.remove(victim); mem.add(p)
+    return hit
 
-if __name__ == "__main__":
-    main()
+# 线程
+task_q = queue.Queue(maxsize=BUF_CAP)
+FINISH = object()
+
+def producer():
+    task = make_task()
+    task_q.put(task)
+    task_q.put(FINISH)
+
+def consumer():
+    while True:
+        item = task_q.get()
+        if item is FINISH:
+            break
+        task = item
+        for alg in ALGORITHMS:
+            caps = sorted(random.sample(range(4, 41), 6))  # 6个不重复容量
+            results = []
+            for cap in caps:
+                hit = {'OPT': opt, 'FIFO': fifo, 'LFU': lfu}[alg](task, cap)
+                results.append((cap, hit))
+            for cap, hit in results:
+                print(f'{alg} 内存容量{cap:2d}页 命中次数{hit:3d} 命中率{hit/400:5.2%}')
+
+threading.Thread(target=producer, daemon=True).start()
+threading.Thread(target=consumer, daemon=True).start()
+time.sleep(1)
