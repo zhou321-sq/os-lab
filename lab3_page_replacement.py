@@ -75,7 +75,7 @@ def consumer():
             break
         task = item
         for alg in ALGORITHMS:
-            caps = sorted(random.sample(range(4, 41), 6))  # 6个不重复容量
+            caps = sorted(random.sample(range(41), 1))  # 6个不重复容量
             results = []
             for cap in caps:
                 hit = {'OPT': opt, 'FIFO': fifo, 'LFU': lfu}[alg](task, cap)
